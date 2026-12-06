@@ -147,6 +147,13 @@ class FinanceController extends BaseController
             // conservar ese volumen. En el mes abierto sí se excluyen bajas.
             ->when($isCurrentPeriod, fn ($query) => $query->where('state', true))
             ->get()->groupBy(fn ($point) => strtoupper($point->user_code));
+        // El reporte muestra las compras personales del mismo periodo que
+        // las comisiones. Esta colección también evita usar una variable que
+        // no estaba definida en el flujo de descarga en tiempo real.
+        $paymentProductOrderPoints = PaymentProductOrderPoint::whereMonth('created_at', $month)
+            ->whereYear('created_at', $year)
+            ->when($isCurrentPeriod, fn ($query) => $query->where('state', true))
+            ->get()->groupBy('user_id');
         $ranges                    = Range::where("state", true)->orderBy('points', 'asc')->get();
         $ledger                    = app(FinancialLedgerService::class);
         // El reporte de un ciclo ya cerrado conserva sus ganancias aunque el
@@ -211,7 +218,7 @@ class FinanceController extends BaseController
                 ?? $latestPackagePayment?->pack?->points
                 ?? 0);
             $personalPurchasePoints = (float) $paymentProductOrderPoints
-                ->where('user_id', $user->id)->sum('points');
+                ->get($user->id, collect())->sum('points');
             $isCurrentPeriod = $from->format('Y-m') === now()->format('Y-m');
             $isActiveInPeriod = app(ActivationService::class)
                 ->isActiveForPeriod($user, $from, $to, !$isCurrentPeriod);
