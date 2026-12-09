@@ -353,7 +353,7 @@ class ActivationService
         $minimumAmount = (float) ($highRule?->minimum_amount ?? 350);
         $minimumProducts = (int) ($highRule?->minimum_products ?? 4);
 
-        if ($sponsor->is_admin || app(CorporateRootService::class)->isRootCode($sponsor->uuid)) {
+        if (app(CorporateRootService::class)->isRootCode($sponsor->uuid)) {
             return [
                 'applies' => false, 'period' => $from->format('Y-m'),
                 'required_directs' => 3, 'qualified_directs' => 0,
