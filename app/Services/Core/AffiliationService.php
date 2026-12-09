@@ -4,10 +4,20 @@ namespace App\Services\Core;
 
 use App\Models\SponsorRelation;
 use App\Models\User;
+use App\Models\Pack;
 use RuntimeException;
 
 class AffiliationService
 {
+    /** A starter-kit-only member can sponsor kit affiliations only. */
+    public function assertCanSponsorPack(User $sponsor, Pack $affiliatedPack): void
+    {
+        $sponsorPack = app(CommissionService::class)->sponsorshipPackFor($sponsor);
+        if ($sponsorPack?->isStarter() && !$affiliatedPack->isStarter()) {
+            throw new RuntimeException('El socio con Kit de Inicio debe adquirir un paquete de Productos o Servicios antes de patrocinar esa afiliacion.');
+        }
+    }
+
     /** The corporate lock serializes registration, invitations and branch moves. */
     public function sponsor(string $code): User
     {
@@ -46,9 +56,11 @@ class AffiliationService
                 && strcasecmp($relation->sponsor_code, $sponsor->uuid) === 0) return $relation;
             throw new RuntimeException('El socio ya tiene una relacion asignada; requiere revision administrativa.');
         }
-        return SponsorRelation::create([
+        $relation = SponsorRelation::create([
             'user_code' => $user->uuid, 'sponsor_code' => $sponsor->uuid,
             'source' => $source, 'state' => true,
         ]);
+        ActivationService::clearCache();
+        return $relation;
     }
 }

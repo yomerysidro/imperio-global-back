@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 class ActivationService
 {
     private static array $activeCache = [];
+    private static array $freeActivationCache = [];
 
     public function isActive(User $user): bool
     {
@@ -203,6 +204,10 @@ class ActivationService
 
         if ($manual) return true;
 
+        // La activación gratuita por tres directos es un derecho de actividad
+        // del socio en el periodo, independiente de la categoría residual.
+        if ($this->freeActivationProgress($user, $from, $to, $includeClosed)['eligible']) return true;
+
         $rules = ActivationRule::where('state', true)->get();
         if ($rules->isEmpty()) return false;
         $prefix = DB::getTablePrefix();
@@ -266,6 +271,8 @@ class ActivationService
     {
         if ($user->is_admin || app(CorporateRootService::class)->isRootCode($user->uuid)) return true;
 
+        if ($this->freeActivationProgress($user, $from, $to, $includeClosed)['eligible']) return true;
+
         $cacheKey = $user->id.':'.$from->format('Y-m').':'.($includeClosed ? 'closed' : 'open');
         if (array_key_exists($cacheKey, self::$activeCache)) return self::$activeCache[$cacheKey];
 
@@ -318,5 +325,110 @@ class ActivationService
         });
     }
 
-    public static function clearCache(): void { self::$activeCache = []; }
+    /**
+     * Tres afiliados directos que cumplen la regla de activación alta cubren
+     * la actividad de este patrocinador durante el mismo periodo.
+     */
+    public function freeActivationProgress(
+        User $sponsor,
+        ?CarbonInterface $from = null,
+        ?CarbonInterface $to = null,
+        ?bool $includeClosed = null
+    ): array {
+        if ($from === null || $to === null) {
+            [$periodFrom, $periodTo] = $this->visiblePeriod();
+            $from ??= $periodFrom;
+            $to ??= $periodTo;
+            $includeClosed ??= $this->isMonthlyGracePeriod();
+        }
+        $includeClosed ??= true;
+        $cacheKey = implode(':', [
+            $sponsor->id, $from->format('Y-m-d'), $to->format('Y-m-d'), (int) $includeClosed,
+        ]);
+        if (array_key_exists($cacheKey, self::$freeActivationCache)) {
+            return self::$freeActivationCache[$cacheKey];
+        }
+        $highRule = ActivationRule::where('state', true)->orderByDesc('minimum_points')->first();
+        $minimumPoints = (float) ($highRule?->minimum_points ?? 200);
+        $minimumAmount = (float) ($highRule?->minimum_amount ?? 350);
+        $minimumProducts = (int) ($highRule?->minimum_products ?? 4);
+
+        $codes = app(NetworkTreeService::class)->directUserCodes($sponsor->uuid);
+        $directUsers = $codes ? User::whereIn('uuid', $codes)->get(['id', 'uuid', 'name']) : collect();
+        $ids = $directUsers->pluck('id')->all();
+        $counts = collect();
+        $productTotals = collect();
+        $packTotals = collect();
+
+        if ($ids) {
+            $logStates = $includeClosed ? [PaymentLog::PAGADO, PaymentLog::TERMINADO] : [PaymentLog::PAGADO];
+            $orderStates = $includeClosed
+                ? [PaymentProductOrder::PAGADO, PaymentProductOrder::ENVIADO, PaymentProductOrder::TERMINADO]
+                : [PaymentProductOrder::PAGADO, PaymentProductOrder::ENVIADO];
+            $prefix = DB::getTablePrefix();
+            $packTotals = DB::table('payment_logs as logs')
+                ->join('payment_orders as orders', 'orders.id', '=', 'logs.payment_order_id')
+                ->join('packs', 'packs.id', '=', 'orders.pack_id')
+                ->whereIn('logs.user_id', $ids)->whereIn('logs.state', $logStates)
+                ->whereBetween('logs.created_at', [$from, $to])
+                ->select('logs.user_id')->selectRaw(
+                    "LOWER({$prefix}packs.category) category, SUM({$prefix}packs.points) points, " .
+                    "SUM(CASE WHEN {$prefix}orders.amount > 0 THEN {$prefix}orders.amount ELSE {$prefix}packs.price END) amount"
+                )->groupBy('logs.user_id', 'packs.category')->get()
+                ->groupBy('user_id');
+            $productTotals = DB::table('payment_product_orders as orders')
+                ->join('packs', 'packs.id', '=', 'orders.pack_id')
+                ->whereIn('orders.user_id', $ids)->whereIn('orders.state', $orderStates)
+                ->whereBetween('orders.created_at', [$from, $to])->whereRaw("LOWER({$prefix}packs.category) = ?", ['producto'])
+                ->select('orders.user_id')->selectRaw(
+                    "SUM({$prefix}orders.points) points, SUM({$prefix}orders.amount) amount"
+                )->groupBy('orders.user_id')->get()->keyBy('user_id');
+            $counts = DB::table('payment_product_order_details as details')
+                ->join('payment_product_orders as orders', 'orders.id', '=', 'details.payment_product_order_id')
+                ->join('packs', 'packs.id', '=', 'orders.pack_id')
+                ->whereIn('orders.user_id', $ids)->whereIn('orders.state', $orderStates)
+                ->whereBetween('orders.created_at', [$from, $to])->whereRaw("LOWER({$prefix}packs.category) = ?", ['producto'])
+                ->select('orders.user_id')->selectRaw("SUM({$prefix}details.quantity) products")
+                ->groupBy('orders.user_id')->pluck('products', 'user_id');
+        }
+
+        $directs = $directUsers->map(function (User $direct) use (
+            $packTotals, $productTotals, $counts, $minimumPoints, $minimumAmount, $minimumProducts
+        ) {
+            $packs = $packTotals->get($direct->id, collect());
+            $qualifyingPack = $packs->contains(fn ($row) =>
+                (float) $row->points >= $minimumPoints && (float) $row->amount >= $minimumAmount
+            );
+            $purchases = $productTotals->get($direct->id);
+            $productPoints = (float) ($purchases->points ?? 0);
+            $productAmount = (float) ($purchases->amount ?? 0);
+            $products = (int) $counts->get($direct->id, 0);
+            $qualifyingProductOrders = $productPoints >= $minimumPoints
+                && $productAmount >= $minimumAmount && $products >= $minimumProducts;
+            $qualifies = $qualifyingPack || $qualifyingProductOrders;
+
+            return [
+                'id' => $direct->id, 'uuid' => $direct->uuid, 'name' => $direct->name,
+                'qualifies' => $qualifies,
+            ];
+        })->values();
+
+        $qualified = $directs->where('qualifies', true)->count();
+        return self::$freeActivationCache[$cacheKey] = [
+            'period' => $from->format('Y-m'), 'required_directs' => 3,
+            'qualified_directs' => $qualified, 'remaining_directs' => max(0, 3 - $qualified),
+            'eligible' => $qualified >= 3,
+            'high_activation' => [
+                'minimum_points' => $minimumPoints, 'minimum_amount' => $minimumAmount,
+                'minimum_products' => $minimumProducts,
+            ],
+            'directs' => $directs->all(),
+        ];
+    }
+
+    public static function clearCache(): void
+    {
+        self::$activeCache = [];
+        self::$freeActivationCache = [];
+    }
 }

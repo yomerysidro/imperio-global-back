@@ -51,6 +51,7 @@ Route::prefix('v1')->group(function () {
     Route::middleware('auth:api')->group(function () {
         Route::get('rank-progress', [RankProgressController::class, 'show']);
         Route::get('rank-progress/members', [RankProgressController::class, 'members']);
+        Route::get('activation/free-progress', [UserController::class, 'freeActivationProgress']);
 
         Route::prefix('admin/network/moves')->group(function () {
             Route::get('status', [NetworkBranchMoveController::class, 'status']);

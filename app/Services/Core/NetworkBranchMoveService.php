@@ -106,6 +106,7 @@ class NetworkBranchMoveService
                     'state' => true,
                 ]);
             }
+            ActivationService::clearCache();
 
             $after = $this->tree->snapshotFromRoot();
             $afterIntegrityErrors = $this->relevantIntegrityErrors(
@@ -285,6 +286,7 @@ class NetworkBranchMoveService
                     ]);
                 }
             }
+            ActivationService::clearCache();
 
             $after = $this->tree->snapshotFromRoot();
             if ($this->parentMap($after) !== $plan['proposed_parents']) {

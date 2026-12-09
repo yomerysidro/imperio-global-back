@@ -77,6 +77,7 @@ class PaymentOrderController extends BaseController
             $packCurrent = Pack::find($dataBody->packId);
 
             if ($packCurrent == null) return $this->sendError("El plan no existe");
+            app(\App\Services\Core\AffiliationService::class)->assertCanSponsorPack($sponsor, $packCurrent);
 
             $option = Option::where("option_key", "comision")->first();
 
@@ -385,6 +386,7 @@ class PaymentOrderController extends BaseController
             $packCurrent = Pack::find($dataBody->packId);
 
             if ($packCurrent == null) return $this->sendError("El plan no existe");
+            app(\App\Services\Core\AffiliationService::class)->assertCanSponsorPack($sponsor, $packCurrent);
 
             $option = Option::where("option_key", "comision")->first();
 
@@ -592,6 +594,7 @@ class PaymentOrderController extends BaseController
             $packCurrent = Pack::find($dataBody->packId);
 
             if ($packCurrent == null) return $this->sendError("El plan no existe");
+            app(\App\Services\Core\AffiliationService::class)->assertCanSponsorPack($sponsor, $packCurrent);
 
             $option = Option::where("option_key", "comision")->first();
 
@@ -811,6 +814,7 @@ class PaymentOrderController extends BaseController
             $packCurrent = Pack::find($dataBody->packId);
 
             if ($packCurrent == null) return $this->sendError("El plan no existe");
+            app(\App\Services\Core\AffiliationService::class)->assertCanSponsorPack($sponsor, $packCurrent);
 
             $option = Option::where("option_key", "comision")->first();
             // aumentar comision
@@ -876,6 +880,7 @@ class PaymentOrderController extends BaseController
             $packCurrent = Pack::find($dataBody->packId);
 
             if ($packCurrent == null) return $this->sendError("El plan no existe");
+            app(\App\Services\Core\AffiliationService::class)->assertCanSponsorPack($sponsor, $packCurrent);
 
             $option = Option::where("option_key", "comision")->first();
 

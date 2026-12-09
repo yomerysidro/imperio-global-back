@@ -524,6 +524,15 @@ class UserController extends BaseController
     }
 }
 
+    public function freeActivationProgress()
+    {
+        $user = Auth::user();
+        if (!$user) return $this->sendError('Usuario no autenticado.', [], 401);
+
+        $progress = app(ActivationService::class)->freeActivationProgress($user);
+        return $this->sendResponse($progress, 'Progreso de activación gratis');
+    }
+
     public function authUpdate(Request $request)
     {
         $profile = $request->validate([
@@ -1269,6 +1278,8 @@ class UserController extends BaseController
                 DB::rollBack();
                 return $this->sendError('El Kit de Inicio requiere una asignacion administrativa habilitada.', [], 403);
             }
+            app(\App\Services\Core\AffiliationService::class)
+                ->assertCanSponsorPack($sponsor, $packCurrent);
 
             $userCreated = User::create([
                 'name'     => $dataBody->name,
@@ -1290,6 +1301,12 @@ class UserController extends BaseController
 
             if ($packCurrent->isStarter()) {
                 $userCreated->assignPack($packCurrent);
+                $_paymentOrder = PaymentOrder::create([
+                    'currency' => 'PEN', 'amount' => $packCurrent->price,
+                    'sponsor_code' => $sponsor->uuid, 'pack_id' => $packCurrent->id,
+                    'token' => 'STARTER-' . $userCreated->uuid,
+                ]);
+                $this->commissionService->confirmPoint($_paymentOrder, $userCreated, $packCurrent);
             } else {
                 $_paymentOrder = PaymentOrder::create([
                     'currency'     => "PEN",

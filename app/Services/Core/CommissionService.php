@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Cache;
 use App\Models\SponsorRelation;
 use App\Models\CommissionRule;
 use App\Models\ManualReactivation;
+use App\Models\PaymentProductOrder;
 use Illuminate\Support\Facades\DB;
 
 class CommissionService
@@ -49,6 +50,40 @@ class CommissionService
         // for historical traceability. The active relation is authoritative
         // for commissions calculated now, especially after a branch move.
         $currentSponsorCode = $this->networkTreeService->sponsorCode($userCurrent->uuid, true);
+
+        if ($packCurrent->isStarter()) {
+            if ($currentSponsorCode) {
+                $directSponsor = User::where('uuid', $currentSponsorCode)->first();
+                if ($directSponsor) {
+                    $alreadyPaid = PaymentOrderPoint::where('payment_order_id', $paymentOrder->id)
+                        ->where('user_code', $directSponsor->uuid)
+                        ->where('type', PaymentOrderPoint::PATROCINIO)
+                        ->where('level', 1)->exists();
+                    if (!$alreadyPaid) {
+                        PaymentOrderPoint::create([
+                            'payment_order_id' => $paymentOrder->id,
+                            'user_code' => $directSponsor->uuid,
+                            'sponsor_code' => $this->networkTreeService->sponsorCode($directSponsor->uuid, true) ?? '',
+                            'source_user_code' => $userCurrent->uuid,
+                            'point' => round((float) $packCurrent->price * 0.5, 2),
+                            'payment' => 0,
+                            'type' => PaymentOrderPoint::PATROCINIO,
+                            'level' => 1,
+                            'user_id' => $directSponsor->id,
+                            'state' => true,
+                        ]);
+                    }
+                }
+            }
+            ActivationService::clearCache();
+            Cache::forget('existing_user_uuids');
+            return;
+        }
+
+        if ($currentSponsorCode) {
+            $directSponsor = User::where('uuid', $currentSponsorCode)->first();
+            if ($directSponsor) app(AffiliationService::class)->assertCanSponsorPack($directSponsor, $packCurrent);
+        }
 
         if (!$reactiveAdmin) {
             $existingPersonal = PaymentOrderPoint::where('payment_order_id', $paymentOrder->id)
@@ -91,7 +126,8 @@ class CommissionService
 
         $visited = [];
         $maxNetworkLevel = max(5, (int) CommissionRule::where('state', true)->max('level'));
-        $sponsorshipConfig = SponsorshipPoint::where('pack_id', $paymentOrder->pack_id)->first();
+        // Cada beneficiario cobra según el paquete que tiene. El paquete de
+        // la orden afiliada solo determina la base de puntos del bono.
         while (!empty($currentSponsorCode) && $level <= $maxNetworkLevel) {
             $normalizedSponsor = strtoupper($currentSponsorCode);
             if (isset($visited[$normalizedSponsor])) break;
@@ -120,8 +156,10 @@ class CommissionService
             }
 
             if ($debeGenerarBono) {
-                // El porcentaje corresponde al paquete que originó la afiliación,
-                // no al paquete personal del beneficiario.
+                $sponsorPack = $this->sponsorshipPackFor($sponsorUser);
+                $sponsorshipConfig = $sponsorPack
+                    ? SponsorshipPoint::where('pack_id', $sponsorPack->id)->first()
+                    : null;
                 if ($sponsorshipConfig) {
                     $percent = $sponsorshipConfig->percentageForLevel($level);
 
@@ -157,7 +195,33 @@ class CommissionService
             $level++;
         }
 
+        ActivationService::clearCache();
         Cache::forget('existing_user_uuids');
+    }
+
+    /** Paquete vigente usado para determinar el porcentaje de patrocinio. */
+    public function sponsorshipPackFor(User $user): ?\App\Models\Pack
+    {
+        $assignedPack = $user->assignedPack;
+        if ($assignedPack && !$assignedPack->isStarter()) return $assignedPack;
+
+        $latestService = PaymentLog::with('paymentOrder.pack')
+            ->where('user_id', $user->id)
+            ->whereIn('state', [PaymentLog::PAGADO, PaymentLog::TERMINADO, PaymentLog::RESET])
+            ->orderByDesc('created_at')->first();
+        $servicePack = $latestService?->paymentOrder?->pack;
+        $serviceDate = $latestService?->created_at;
+
+        $latestProduct = PaymentProductOrder::with('pack')
+            ->where('user_id', $user->id)
+            ->whereIn('state', [PaymentProductOrder::PAGADO, PaymentProductOrder::ENVIADO, PaymentProductOrder::TERMINADO])
+            ->orderByDesc('created_at')->first();
+        $productPack = $latestProduct?->pack;
+
+        $purchasedPack = !$servicePack ? $productPack
+            : (!$productPack ? $servicePack
+                : ($latestProduct->created_at >= $serviceDate ? $productPack : $servicePack));
+        return $purchasedPack ?? $assignedPack;
     }
 
     public function confirmPointAfiliado(
