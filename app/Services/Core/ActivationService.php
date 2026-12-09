@@ -353,6 +353,19 @@ class ActivationService
         $minimumAmount = (float) ($highRule?->minimum_amount ?? 350);
         $minimumProducts = (int) ($highRule?->minimum_products ?? 4);
 
+        if ($sponsor->is_admin || app(CorporateRootService::class)->isRootCode($sponsor->uuid)) {
+            return [
+                'applies' => false, 'period' => $from->format('Y-m'),
+                'required_directs' => 3, 'qualified_directs' => 0,
+                'remaining_directs' => 0, 'eligible' => false,
+                'high_activation' => [
+                    'minimum_points' => $minimumPoints, 'minimum_amount' => $minimumAmount,
+                    'minimum_products' => $minimumProducts,
+                ],
+                'directs' => [],
+            ];
+        }
+
         $codes = app(NetworkTreeService::class)->directUserCodes($sponsor->uuid);
         $directUsers = $codes ? User::whereIn('uuid', $codes)->get(['id', 'uuid', 'name']) : collect();
         $ids = $directUsers->pluck('id')->all();
@@ -415,7 +428,7 @@ class ActivationService
 
         $qualified = $directs->where('qualifies', true)->count();
         return self::$freeActivationCache[$cacheKey] = [
-            'period' => $from->format('Y-m'), 'required_directs' => 3,
+            'applies' => true, 'period' => $from->format('Y-m'), 'required_directs' => 3,
             'qualified_directs' => $qualified, 'remaining_directs' => max(0, 3 - $qualified),
             'eligible' => $qualified >= 3,
             'high_activation' => [
