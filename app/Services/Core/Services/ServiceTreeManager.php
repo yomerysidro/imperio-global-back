@@ -7,6 +7,7 @@ use App\Models\SponsorshipPoint;
 use App\Models\RangeRule;
 use App\Models\User;
 use App\Services\Core\NetworkTreeService;
+use App\Services\Core\CommissionService as CoreCommissionService;
 
 class ServiceTreeManager
 {
@@ -26,7 +27,8 @@ class ServiceTreeManager
         $sponsor = User::where('uuid', $sponsorCode)->first();
         if (!$sponsor) return;
 
-        $commission = $this->calculateServicePoints($points, $level, $packId);
+        $sponsorPack = (new CoreCommissionService())->sponsorshipPackFor($sponsor);
+        $commission = $this->calculateServicePoints($points, $level, $sponsorPack?->id);
         if ($commission > 0) {
             PaymentOrderPoint::firstOrCreate([
                 'payment_order_id' => $orderId,
