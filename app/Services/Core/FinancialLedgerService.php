@@ -32,15 +32,14 @@ class FinancialLedgerService
     {
         $cutover = Carbon::parse(config('app.sponsorship_category_lock_from'));
         $query = PaymentOrderPoint::query()
-            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I'])
+            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I', PaymentOrderPoint::PERSONAL_BONUS])
             ->when(!$includeClosed, fn ($query) => $query->where('state', true))
             ->where('point', '>', 0);
         if ($from && $to) {
-            $query->where('created_at', '<=', $to)->where(function ($query) use ($from, $cutover) {
-                $query->where('created_at', '>=', $from)
-                    ->orWhere(fn ($query) => $query->whereIn('type', self::SPONSORSHIP_TYPES)
-                        ->where('created_at', '>=', $cutover));
-            });
+            // The cutover controls category interpretation, never the selected
+            // reporting window. Including post-cutover sponsorship before $from
+            // makes a monthly total absorb commissions from the prior month.
+            $query->whereBetween('created_at', [$from, $to]);
         }
         if ($userCode) $query->whereRaw('UPPER(user_code) = ?', [strtoupper($userCode)]);
 
@@ -84,6 +83,7 @@ class FinancialLedgerService
             // La actividad se valida al generar el residual. Una comisión ya
             // ganada no desaparece del historial si el socio vence después.
             if (in_array($movement->type, [
+                PaymentOrderPoint::PERSONAL_BONUS,
                 PaymentOrderPoint::RESIDUAL,
                 PaymentOrderPoint::RESIDUAL_SERVICIO,
             ], true) || ($movement->type === PaymentOrderPoint::INFINITO
@@ -148,7 +148,8 @@ class FinancialLedgerService
         $residual = round($residualProducto + $residualServicio, 2);
         $infinito = $sum($active, ['I']);
 
-        $bonoTotal = round($patrocinio + $residual + $infinito, 2);
+        $personalBonus = $sum($active, [PaymentOrderPoint::PERSONAL_BONUS]);
+        $bonoTotal = round($personalBonus + $patrocinio + $residual + $infinito, 2);
 
         return [
             'patrocinio' => $patrocinio,
@@ -157,6 +158,7 @@ class FinancialLedgerService
             'residualProducto' => $residualProducto,
             'residualServicio' => $residualServicio,
             'infinito' => $infinito,
+            'personal_bonus' => $personalBonus,
             'bono_total' => $bonoTotal,
             'bonos_totales' => $bonoTotal,
             'total_comisiones' => $bonoTotal,
@@ -220,6 +222,7 @@ class FinancialLedgerService
             $collectible = (float) $payable->whereIn('type', $types)->sum('point');
             $residualType = $category === 'product' ? PaymentOrderPoint::RESIDUAL : PaymentOrderPoint::RESIDUAL_SERVICIO;
             $residual = (float) $payable->where('type', $residualType)->sum('point');
+            if ($category === 'product') $residual += $payable->where('type', PaymentOrderPoint::PERSONAL_BONUS)->sum('point');
             $sponsorship[$category] = [
                 'generated' => round($collectible + $blocked, 2),
                 'pending' => round($blocked, 2),

@@ -224,6 +224,7 @@ class PaymentProductOrderController extends BaseController
 
             if ((int) $dataBody->state === PaymentProductOrder::ANULADO) {
                 app(\App\Services\Core\FinanceIGService::class)->registerCancellation($paymentProductOrder->id);
+                app(\App\Services\Core\PersonalBonusService::class)->sync(User::findOrFail($paymentProductOrder->user_id));
             }
 
             DB::commit();
@@ -1271,6 +1272,7 @@ class PaymentProductOrderController extends BaseController
         (new CommissionService())->confirmPointAfiliado(
             $userCurrent, $productOrder->points, null, $reference->id, 'product'
         );
+        app(\App\Services\Core\PersonalBonusService::class)->sync($userCurrent, $reference->id);
     }
 
     private function confirmPoint( $paymentOrder , $userCurrent , $packCurrent, $reactiveAdmin = false)

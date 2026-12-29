@@ -205,7 +205,7 @@ class FinanceController extends BaseController
                 }
             }
 
-            $personalBonus = 0.0;
+            $personalBonus = (float) $commissions['personal_bonus'];
             $sponsorship = (float) $commissions['patrocinio'];
             // Columna heredada: se conserva sin mezclar pagos de residual e infinito.
             $sponsorshipCollected = 0.0;
@@ -552,6 +552,7 @@ class FinanceController extends BaseController
                                 "compra"         => $calculator->compra,
                                 "pointGroup"     => $calculator->pointGroup,
                                 "personal"       => $calculator->personal,
+                                "personal_bonus" => $commissions['personal_bonus'],
                                 "infinito"       => $commissions['infinito'],
                                 "pointAfiliado"  => $calculator->pointAfiliado,
                                 "personalGlobal" => $calculator->personalGlobal
@@ -573,7 +574,8 @@ class FinanceController extends BaseController
                     foreach ($jsonBody as $key => $json) {
                         // Los puntos personales no son dinero pagable. El
                         // total usa exactamente la misma formula del ledger.
-                        $payableTotal = (($json->points?->patrocinio ?? 0)
+                        $personalBonus = (float) ($json->points?->personal_bonus ?? 0);
+                        $payableTotal = ($personalBonus + ($json->points?->patrocinio ?? 0)
                             + ($json->points?->residual ?? 0)
                             + ($json->points?->infinito ?? 0));
 
@@ -582,7 +584,7 @@ class FinanceController extends BaseController
                             $json->uuid,
                             $json->status,
                             $json->pack,
-                            0,
+                            $personalBonus,
                             $json->points?->patrocinio ?? 0,
                             $json->points?->patrocinioCobrado ?? 0,
                             $json->points?->residualProducto ?? 0,
@@ -598,7 +600,7 @@ class FinanceController extends BaseController
 
                         // Se conserva la columna por compatibilidad, pero no
                         // se mezclan puntos con comisiones monetarias.
-                        $companyTotals['personal'] += 0;
+                        $companyTotals['personal'] += $personalBonus;
                         $companyTotals['patrocinio'] += $json->points?->patrocinio ?? 0;
                         $companyTotals['patrocinio_cobrado'] += $json->points?->patrocinioCobrado ?? 0;
                         $companyTotals['residual'] += $json->points?->residual ?? 0;
@@ -782,7 +784,9 @@ class FinanceController extends BaseController
         $validator = Validator::make($request->all(), [
             'userCode'            => 'required',
             'products'            => 'required|array',
-            'products.*.product'  => 'required|exists:products,id',
+            'products.*.product'  => 'required|distinct|exists:products,id',
+            'additional' => 'sometimes|boolean',
+            'request_id' => 'required_if:additional,true|uuid',
             'products.*.quantity' => 'required|integer|min:1',
             'category'            => 'sometimes|in:product,service',
         ]);
@@ -814,7 +818,7 @@ class FinanceController extends BaseController
                 $category = $categories->first();
             }
             $category = strtolower((string) $category);
-            $userUpdated = User::where("uuid", $dataBody->userCode)->first();
+            $userUpdated = User::where("uuid", $dataBody->userCode)->lockForUpdate()->first();
 
             if ($userUpdated == null) {
                 DB::rollBack();
@@ -824,12 +828,20 @@ class FinanceController extends BaseController
                 DB::rollBack();
                 return $this->sendError("No se encuentra productos");
             }
-            if (app(ActivationService::class)->isActiveForCategory($userUpdated, $category)) {
+            $additional = $request->boolean('additional');
+            $active = app(ActivationService::class)->isActiveForCategory($userUpdated, $category);
+            $token = $additional ? 'EXTRA-'.$request->input('request_id') : 'NOT_FOUND';
+            if ($additional && (!$active || $category !== ReactivationRule::PRODUCT ||
+                PaymentProductOrder::where('user_id', $userUpdated->id)->where('token', $token)->lockForUpdate()->exists())) {
+                DB::rollBack();
+                return $this->sendError('Compra ya registrada o no disponible. Actualiza el estado del socio.', [], 422);
+            }
+            if (!$additional && $active) {
                 DB::rollBack();
                 return $this->sendError('El usuario ya se encuentra activo.', [], 422);
             }
             $eligibility = $this->reactivationEligibility($userUpdated, $category);
-            if (!$eligibility['eligible']) {
+            if (!$additional && !$eligibility['eligible']) {
                 DB::rollBack();
                 return $this->sendError($eligibility['message'], [
                     'reason' => $eligibility['reason'],
@@ -837,7 +849,7 @@ class FinanceController extends BaseController
                 ], 422);
             }
             $this->reconcileManualReactivations($userUpdated);
-            if (ManualReactivation::where('user_id', $userUpdated->id)
+            if (!$additional && ManualReactivation::where('user_id', $userUpdated->id)
                 ->where('category', $category)->where('period', now()->startOfMonth()->toDateString())
                 ->where('state', ManualReactivation::ACTIVE)->exists()) {
                 DB::rollBack();
@@ -863,7 +875,7 @@ class FinanceController extends BaseController
                 array_push($productIds, $product->product);
             }
 
-            $productList       = Product::whereIn('id', $productIds)->lockForUpdate()->get();
+            $productList       = Product::whereIn('id', $productIds)->where('state', true)->lockForUpdate()->get();
             if ($productList->count() !== count(array_unique($productIds))) {
                 DB::rollBack();
                 return $this->sendError('Uno o mas productos seleccionados no existen.', [], 422);
@@ -903,7 +915,7 @@ class FinanceController extends BaseController
                 DB::rollBack();
                 return $this->sendError('No existe una regla activa para esta categoria de reactivacion.', [], 422);
             }
-            $minimumPoints = (float) $reactivationRule->minimum_points;
+            $minimumPoints = $additional ? 0 : (float) $reactivationRule->minimum_points;
             if ($totalPoints < $minimumPoints) {
                 DB::rollBack();
                 return $this->sendError("La seleccion debe alcanzar al menos {$minimumPoints} puntos.", [
@@ -933,7 +945,7 @@ class FinanceController extends BaseController
                 'address'  => "",
                 'state'    => PaymentProductOrder::PAGADO,
                 'type'     => self::PAYMENT_ADMIN,
-                'token'    => 'NOT_FOUND',
+                'token'    => $token,
             ]);
 
             foreach ($productList as $key => $product) {
@@ -1055,6 +1067,8 @@ class FinanceController extends BaseController
                 'payment_log_ids' => $createdPaymentLogIds,
                 'payment_order_ids' => $createdPaymentOrderIds,
             ]);
+            $bonus = $category === ReactivationRule::PRODUCT
+                ? app(\App\Services\Core\PersonalBonusService::class)->sync($userUpdated, $orderId) : null;
 
             ActivationService::clearCache();
             DB::commit();
@@ -1066,7 +1080,8 @@ class FinanceController extends BaseController
                 'points' => $reactivation->points,
                 'category' => $category,
                 'residual' => $residualSummary,
-            ], 'Usuario reactivado en la red exitosamente.');
+                'personal_bonus' => $bonus,
+            ], $additional ? 'Compra adicional registrada.' : 'Usuario reactivado en la red exitosamente.');
         } catch (Exception $e) {
             DB::rollBack();
             return $this->sendError($e->getMessage(), [], 402);
@@ -1136,7 +1151,7 @@ class FinanceController extends BaseController
             DB::beginTransaction();
 
             $dataBody    = (object) $request->all();
-            $userCurrent = User::where("uuid", $dataBody->userCode)->first();
+            $userCurrent = User::where("uuid", $dataBody->userCode)->lockForUpdate()->first();
             if (!$userCurrent) {
                 DB::rollBack();
                 return $this->sendError('No existe el usuario seleccionado', [], 404);
@@ -1185,6 +1200,9 @@ class FinanceController extends BaseController
                 'deactivated_by' => Auth::id(),
             ]);
 
+            if ($category === ReactivationRule::PRODUCT) {
+                app(\App\Services\Core\PersonalBonusService::class)->sync($userCurrent);
+            }
             ActivationService::clearCache();
             DB::commit();
             $userCurrent->refresh();
@@ -1276,7 +1294,7 @@ class FinanceController extends BaseController
             $isVisibleClosedPeriod
         );
         $summary['period'] = ['month' => $month, 'year' => $year];
-        $summary['formula'] = 'bono_total = patrocinio + residual + infinito';
+        $summary['formula'] = 'bono_total = personal_bonus + patrocinio + residual + infinito';
 
         return $this->sendResponse($summary, 'Resumen financiero de comisiones');
     }
@@ -1299,6 +1317,10 @@ class FinanceController extends BaseController
                 $canReactivate = !$isActive && !$reactivation && $eligibility['eligible'];
                 return [$category => [
                     'is_active' => $isActive,
+                    'can_add_product' => $category === ReactivationRule::PRODUCT && $isActive
+                        && $this->reactivationPack($user, $category) !== null,
+                    'personal_bonus' => $category === ReactivationRule::PRODUCT
+                        ? app(\App\Services\Core\PersonalBonusService::class)->summary($user) : null,
                     // Campos planos para consumidores existentes.
                     'eligible' => $eligibility['eligible'],
                     'reason' => $eligibility['reason'],
@@ -1356,11 +1378,12 @@ class FinanceController extends BaseController
             }, ReactivationRule::PRODUCT);
         }
         $category = strtolower((string) $category);
-        if (app(ActivationService::class)->isActiveForCategory($user, $category)) {
+        $active = app(ActivationService::class)->isActiveForCategory($user, $category);
+        if ($active && $category !== ReactivationRule::PRODUCT) {
             return $this->sendError('El usuario ya se encuentra activo en esta categoria.', [], 422);
         }
         $eligibility = $this->reactivationEligibility($user, $category);
-        if (!$eligibility['eligible']) {
+        if (!$active && !$eligibility['eligible']) {
             return $this->sendError($eligibility['message'], [
                 'reason' => $eligibility['reason'],
                 'eligible_from' => $eligibility['eligible_from'],
@@ -1388,7 +1411,7 @@ class FinanceController extends BaseController
             });
         $rule = ReactivationRule::where('category', $category)->where('state', true)->first();
         if (!$rule) return $this->sendError('No existe una regla activa para esta categoria de reactivacion.', [], 422);
-        $minimumPoints = (float) $rule->minimum_points;
+        $minimumPoints = $active ? 0 : (float) $rule->minimum_points;
         return $this->sendResponse([
             'pack_id' => $packId,
             'pack' => $pack ? [

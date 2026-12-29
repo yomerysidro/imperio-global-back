@@ -496,6 +496,7 @@ class FinanceIGService
                 'gross_profit_before_other_costs' => $this->decimal($affiliationSales),
             ],
             'commissions_generated' => [
+                'personal_bonus' => $commissions['personal_bonus'],
                 'sponsorship' => $commissions['patrocinio'],
                 'residual' => $commissions['residual'],
                 'infinity' => $commissions['infinito'],

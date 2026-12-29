@@ -19,6 +19,7 @@ class PaymentOrderPoint extends Model
     const PATROCINIO_SERVICIO = "PS";
     const RESIDUAL_SERVICIO = "RS";
 
+    const PERSONAL_BONUS = "C";
     const COMPRA = "B";
     const RESET = "X";
     const INFINITO = "I";

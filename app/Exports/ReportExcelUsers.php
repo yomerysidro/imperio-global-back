@@ -28,7 +28,7 @@ class ReportExcelUsers implements FromArray, WithHeadings, WithEvents
             'ID usuario',
             'Estado (Activo/desactivo)', 
             'Plan de Afiliación',
-            'Bono personales de afiliados',
+            'Comisión personal (S/)',
             'Bonos de Patrocinio',
             'Bonos de Patrocinio Cobrados',
             'Residual Producto (R)',

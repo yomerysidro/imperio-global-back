@@ -35,5 +35,6 @@ class CommissionService
         );
 
         (new CoreCommissionService())->confirmPoint($order, $user, $pack, true);
+        app(\App\Services\Core\PersonalBonusService::class)->sync($user, $order->id);
     }
 }

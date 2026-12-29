@@ -18,7 +18,7 @@ class PointCalculator
         })->values();
 
         $commissions = $userPoints->where('state', true)
-            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I'])
+            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I', PaymentOrderPoint::PERSONAL_BONUS])
             ->groupBy(function ($point) {
                 $type = $point->type === 'S' ? 'PS' : $point->type;
                 return implode('|', [
@@ -43,6 +43,7 @@ class PointCalculator
         $pointGroup     = $userPoints->where('type', PaymentOrderPoint::GRUPAL)->sum('point');
         $personal       = $userPoints->where('type', PaymentOrderPoint::COMPRA)->sum('point');
         $infinito       = $commissions->where('type', PaymentOrderPoint::INFINITO)->sum('point');
+        $personalBonus = $commissions->where('type', PaymentOrderPoint::PERSONAL_BONUS)->sum('point');
         $pointAfiliado  = 0;
         $personalGlobal = 0;
 
@@ -57,17 +58,18 @@ class PointCalculator
             'pointGroup'          => $pointGroup,
             'personal'            => $personal,
             'infinito'            => $infinito,
+            'personal_bonus'      => $personalBonus,
             'bono'                => $patrocinio,
-            'bono_total'          => $patrocinio + $residual + $infinito,
-            'bonos_totales'       => $patrocinio + $residual + $infinito,
+            'bono_total'          => $patrocinio + $residual + $infinito + $personalBonus,
+            'bonos_totales'       => $patrocinio + $residual + $infinito + $personalBonus,
             'pointAfiliado'       => $pointAfiliado,
             'personalGlobal'      => $personalGlobal,
             'puntos_personales'   => $personal,
             'puntos_red'          => $pointGroup,
             'ganancia_patrocinio' => $patrocinio,
             'total_general'       => $personal + $pointGroup,
-            'total_comisiones'    => $patrocinio + $residual + $infinito,
-            'ganancia_total'      => $patrocinio + $residual + $infinito
+            'total_comisiones'    => $patrocinio + $residual + $infinito + $personalBonus,
+            'ganancia_total'      => $patrocinio + $residual + $infinito + $personalBonus
         ];
     }
 
