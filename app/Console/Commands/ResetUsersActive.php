@@ -136,7 +136,8 @@ class ResetUsersActive extends Command
                                 "compra"        => $calculator->compra,
                                 "pointGroup"    => $calculator->pointGroup,
                                 "personal"      => $calculator->personal,
-                                "infinito"      => $commissions['infinito'],
+                                "personal_bonus" => $commissions['personal_bonus'],
+                                "infinito" => $commissions['infinito'],
                                 "pointAfiliado" => $calculator->pointAfiliado,
                                 "personalGlobal" => $calculator->personalGlobal
                             ),
@@ -148,6 +149,7 @@ class ResetUsersActive extends Command
                     // crear archivo excel
                     $excelBody = array();
                     $globalPatrocinio = 0.0;
+                    $globalPersonal = 0.0;
                     $globalResidual = 0.0;
                     $globalResidualProducto = 0.0;
                     $globalResidualServicio = 0.0;
@@ -158,8 +160,10 @@ class ResetUsersActive extends Command
                         // forman parte de las ganancias monetarias.
                         $payable = (float) ($json->points?->patrocinio ?? 0)
                             + (float) ($json->points?->residual ?? 0)
-                            + (float) ($json->points?->infinito ?? 0);
+                            + (float) ($json->points?->infinito ?? 0)
+                            + (float) ($json->points?->personal_bonus ?? 0);
                         $globalPatrocinio += (float) ($json->points?->patrocinio ?? 0);
+                        $globalPersonal += (float) ($json->points?->personal_bonus ?? 0);
                         $globalResidual += (float) ($json->points?->residual ?? 0);
                         $globalResidualProducto += (float) ($json->points?->residualProducto ?? 0);
                         $globalResidualServicio += (float) ($json->points?->residualServicio ?? 0);
@@ -171,7 +175,7 @@ class ResetUsersActive extends Command
                                 $json->uuid,
                                 $json->status,
                                 $json->pack,
-                                0,
+                                $json->points?->personal_bonus ?? 0,
                                 $json->points?->patrocinio ?? 0,
                                 0,
                                 $json->points?->residualProducto ?? 0,
@@ -187,8 +191,8 @@ class ResetUsersActive extends Command
                         );
                     }
 
-                    $globalPayable = $globalPatrocinio + $globalResidual + $globalInfinito;
-                    $excelBody[] = ['TOTAL GENERAL EMPRESA', '', '', '', 0,
+                    $globalPayable = $globalPersonal + $globalPatrocinio + $globalResidual + $globalInfinito;
+                    $excelBody[] = ['TOTAL GENERAL EMPRESA', '', '', '', round($globalPersonal, 2),
                         round($globalPatrocinio, 2), 0, round($globalResidualProducto, 2),
                         round($globalResidualServicio, 2), round($globalResidual, 2),
                         round($globalPayable, 2), '', '', round($globalInfinito, 2),
@@ -250,7 +254,8 @@ class ResetUsersActive extends Command
                             "compra"        => $calculator->compra,
                             "pointGroup"    => $calculator->pointGroup,
                             "personal"      => $calculator->personal,
-                            "infinito"      => $commissions['infinito'],
+                            "personal_bonus" => $commissions['personal_bonus'],
+                            "infinito" => $commissions['infinito'],
                             "pointAfiliado" => $calculator->pointAfiliado,
                             "personalGlobal" => $calculator->personalGlobal,
                             "patrocinioRequest" => $calculator->patrocinioRequest,

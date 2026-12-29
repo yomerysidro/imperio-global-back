@@ -111,7 +111,7 @@ class UserController extends BaseController
                 ->when(!$isGracePeriod, fn ($query) => $query->where('state', 1))
                 ->whereMonth('created_at', $mesFiltro)
                 ->whereYear('created_at', $anioFiltro)
-                ->whereIn('type', ['R', 'RS', 'P', 'PS', 'S', 'I'])
+                ->whereIn('type', ['R', 'RS', 'P', 'PS', 'S', 'I', PaymentOrderPoint::PERSONAL_BONUS])
                 ->get();
 
             $qualification = app(RangeQualificationService::class);
@@ -122,7 +122,8 @@ class UserController extends BaseController
             $user->current_range = $currentRange?->load('file');
             $puntosResiduales = $this->commissionTotal($paymentOrderPointsUser, ['R', 'RS']);
             $gananciaPatrocinio = $this->sponsorshipTotal($paymentOrderPointsUser);
-            $puntosInfinito   = $paymentOrderPointsUser->where('type', 'I')->sum('point');
+            $personalBonus = $this->commissionTotal($paymentOrderPointsUser, [PaymentOrderPoint::PERSONAL_BONUS]);
+            $puntosInfinito = $paymentOrderPointsUser->where('type', 'I')->sum('point');
 
             // 🔥 CONSTRUIR OBJETO DE PUNTOS
             $user->points = (object) [
@@ -131,12 +132,13 @@ class UserController extends BaseController
                 'compra'              => (object) ['total_puntos' => $puntosPersonales],
                 'pointGroup'          => $puntosRed,
                 'personal'            => $puntosPersonales,
+                'personal_bonus' => $personalBonus,
                 'infinito'            => $puntosInfinito,
                 'bono'                => $gananciaPatrocinio,
-                'bono_total'          => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
-                'bonos_totales'       => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
-                'ganancia_total'      => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
-                'total_comisiones'    => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
+                'bono_total'          => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
+                'bonos_totales'       => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
+                'ganancia_total'      => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
+                'total_comisiones'    => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
                 'pointAfiliado'       => 0,
                 'personalGlobal'      => 0,
                 'patrocinioRequest'   => 0,
@@ -353,7 +355,7 @@ class UserController extends BaseController
             ->when(!$isGracePeriod, fn ($query) => $query->where('state', 1))
             ->whereMonth('created_at', $mesFiltro)
             ->whereYear('created_at', $anioFiltro)
-            ->whereIn('type', ['B', 'G', 'R', 'RS', 'P', 'PS', 'S', 'I']) // TODOS LOS TIPOS
+            ->whereIn('type', ['B', 'G', 'R', 'RS', 'P', 'PS', 'S', 'I', PaymentOrderPoint::PERSONAL_BONUS]) // TODOS LOS TIPOS
             ->get();
         // El Home muestra solo las ganancias del periodo seleccionado.
         // El historial permanece disponible en los reportes financieros.
@@ -364,7 +366,8 @@ class UserController extends BaseController
         $residualServicio = $this->commissionTotal($paymentOrderPointsUser, ['RS']);
         $puntosResiduales = $residualProducto + $residualServicio;
         $gananciaPatrocinio = $this->sponsorshipTotal($paymentOrderPointsUser);
-        $puntosInfinito   = $paymentOrderPointsUser->where('type', 'I')->sum('point'); // INFINITO
+        $personalBonus = $this->commissionTotal($paymentOrderPointsUser, [PaymentOrderPoint::PERSONAL_BONUS]);
+        $puntosInfinito = $paymentOrderPointsUser->where('type', 'I')->sum('point'); // INFINITO
 
         // la raíz corporativa es la cuenta corporativa y no depende de plan, actividad ni
         // rango. Su Home usa el mismo libro que Finanzas/Excel para evitar que
@@ -380,6 +383,7 @@ class UserController extends BaseController
             $residualProducto = (float) $companyCommissions['residualProducto'];
             $residualServicio = (float) $companyCommissions['residualServicio'];
             $puntosResiduales = (float) $companyCommissions['residual'];
+            $personalBonus = (float) $companyCommissions['personal_bonus'];
             $puntosInfinito = (float) $companyCommissions['infinito'];
         }
 
@@ -390,7 +394,7 @@ class UserController extends BaseController
         $descendantCodes = $isCorporateRoot ? $this->networkTreeService->descendantCodes($userModel->uuid) : null;
         ['personal' => $puntosPersonales, 'network' => $puntosRed, 'total' => $totalPoints] =
             $rangeQualification->volumeBreakdownFor($userModel, $rankFrom, $rankTo, $isGracePeriod, $descendantCodes);
-        $totalComisiones = $gananciaPatrocinio + $puntosResiduales + $puntosInfinito;
+        $totalComisiones = $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito;
 
         // Las invitaciones antiguas no representan socios activos ni deben
         // alimentar los indicadores actuales del Home.
@@ -437,6 +441,7 @@ class UserController extends BaseController
                 'compra'              => (object) ['total_puntos' => $puntosPersonales], // Puntos personales (B)
                 'pointGroup'          => $puntosRed,          // Puntos grupales (G)
                 'personal'            => $puntosPersonales,   // Puntos personales (B)
+                'personal_bonus' => $personalBonus,
                 'infinito'            => $puntosInfinito,     // Bono infinito (I)
                 'bono'                => $gananciaPatrocinio,
                 'bono_total'          => $totalComisiones,
@@ -487,13 +492,15 @@ class UserController extends BaseController
         $responsePayload['volume_records'] = $paymentOrderPointsUser
             ->whereIn('type', ['B', 'G'])->values()->toArray();
         $responsePayload['commission_records'] = $paymentOrderPointsUser
-            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I'])->values()->toArray();
+            ->whereIn('type', ['P', 'PS', 'S', 'R', 'RS', 'I', PaymentOrderPoint::PERSONAL_BONUS])->values()->toArray();
         $responsePayload['legacy_count']    = $legacyTokens->count();
         $responsePayload['network_summary'] = [
             ...$networkMetrics,
             'has_legacy_network' => $legacyTokens->count() > 0
         ];
 
+        $responsePayload['personal_bonus_progress'] = app(\App\Services\Core\PersonalBonusService::class)
+            ->summary($userModel);
         $responsePayload['user_detail'] = [
             'puntos_personales'   => $puntosPersonales,
             'puntos_red'          => $puntosRed,
@@ -503,10 +510,11 @@ class UserController extends BaseController
             'residual_servicio'   => $residualServicio,
             'bono'                => $gananciaPatrocinio,
             'residual'            => $puntosResiduales,
+            'personal_bonus' => $personalBonus,
             'infinito'            => $puntosInfinito,
-            'bono_total'          => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
-            'bonos_totales'       => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
-            'ganancia_total'      => $gananciaPatrocinio + $puntosResiduales + $puntosInfinito,
+            'bono_total'          => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
+            'bonos_totales'       => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
+            'ganancia_total'      => $gananciaPatrocinio + $personalBonus + $puntosResiduales + $puntosInfinito,
             'total_puntos'        => $totalPoints,
             'paquete_actual'      => $packageName,
             'rango_actual'        => $rangeCurrent ? $rangeCurrent->title : 'Sin rango'
@@ -716,7 +724,7 @@ class UserController extends BaseController
             ->whereIn('user_code', $userIds)->where('state', 1)
             ->whereMonth('created_at', $currentMonth)
             ->whereYear('created_at', $currentYear)
-            ->whereIn('type', [PaymentOrderPoint::PATROCINIO, PaymentOrderPoint::PATROCINIO_SERVICIO, PaymentOrderPoint::RESIDUAL, PaymentOrderPoint::RESIDUAL_SERVICIO, PaymentOrderPoint::INFINITO])
+            ->whereIn('type', [PaymentOrderPoint::PATROCINIO, PaymentOrderPoint::PATROCINIO_SERVICIO, PaymentOrderPoint::RESIDUAL, PaymentOrderPoint::RESIDUAL_SERVICIO, PaymentOrderPoint::INFINITO, PaymentOrderPoint::PERSONAL_BONUS])
             ->groupBy('user_code')->pluck('total_bono', 'user_code');
 
         $activeRanges = Range::where('state', true)->orderBy('points')->get();
@@ -1123,7 +1131,7 @@ class UserController extends BaseController
                     "bono_personal"     => $calculatorPoint->personal,
                     "bono_pratocinio"   => $calculatorPoint->patrocinio,
                     "bono_residual"     => $calculatorPoint->residual,
-                    "bono_totales"      => $calculatorPoint->patrocinio + $calculatorPoint->residual + $calculatorPoint->infinito,
+                    "bono_totales"      => $calculatorPoint->patrocinio + $calculatorPoint->residual + $calculatorPoint->infinito + ($calculatorPoint->personal_bonus ?? 0),
                     "punto_grupales"    => $calculatorPoint->pointGroup,
                     "punto_plan_actual" => $calculatorPoint->compra->total_puntos,
                     "gran_total"        => $totalPoints,
